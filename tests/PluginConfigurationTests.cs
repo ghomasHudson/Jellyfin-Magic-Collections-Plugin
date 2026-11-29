@@ -7,6 +7,7 @@ using Jellyfin.Plugin.MagicCollections.Configuration;
 using Jellyfin.Plugin.MagicCollections.Sync;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
@@ -15,6 +16,9 @@ namespace MagicCollections.Tests;
 public sealed class PluginConfigurationTests : IDisposable
 {
     private readonly DirectoryInfo _data = Directory.CreateTempSubdirectory("magic-collections-config-");
+    private readonly ServiceProvider _services;
+
+    public PluginConfigurationTests() => _services = PluginTestServices.BuildProvider(dataPath: _data.FullName);
 
     [Theory]
     [InlineData("example-trakt-client-id")]
@@ -204,6 +208,89 @@ public sealed class PluginConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void Saving_settings_keeps_one_row_per_source_list_in_input_order()
+    {
+        const string letterboxd = "https://letterboxd.com/example/list/movies/";
+        const string trakt = "https://app.trakt.tv/users/justin/lists/open-your-eyes";
+        const string chart = "https://app.trakt.tv/discover/popular?mode=show";
+        IHasPluginConfiguration plugin = CreatePlugin();
+
+        plugin.UpdateConfiguration(new PluginConfiguration
+        {
+            SourceUrls =
+            [
+                letterboxd,
+                "https://trakt.tv/users/JUSTIN/lists/OPEN-YOUR-EYES/?access_token=token",
+                chart,
+                letterboxd,
+                trakt,
+                "https://trakt.tv/shows/popular"
+            ]
+        });
+
+        Assert.Equal([letterboxd, trakt, chart], CreatePlugin().Configuration.SourceUrls);
+    }
+
+    [Fact]
+    public void Saving_settings_deduplicates_supported_URL_variants_but_keeps_distinct_source_lists_and_filters()
+    {
+        const string mdb = "https://mdblist.com/lists/garycrawfordgc/top-movies";
+        const string mdbVariant = "http://www.mdblist.com/lists/garycrawfordgc/top-movies/?sort=rank#items";
+        const string mdbOther = "https://mdblist.com/lists/garycrawfordgc/popular-shows";
+        const string letterboxd = "https://letterboxd.com/example/list/movies/";
+        const string bfi = "https://www.bfi.org.uk/lists/films-for-a-rainy-day";
+        const string feed = "https://popular-movies-data.stevenlu.com/movies.json";
+        const string recommendations = "https://app.trakt.tv/discover/recommended?mode=media&genres=";
+        const string comedy = recommendations + "comedy";
+        const string action = recommendations + "action";
+        IHasPluginConfiguration plugin = CreatePlugin();
+
+        plugin.UpdateConfiguration(new PluginConfiguration
+        {
+            SourceUrls =
+            [
+                mdbVariant,
+                letterboxd.TrimEnd('/'),
+                bfi + "/",
+                "https://POPULAR-MOVIES-DATA.STEVENLU.COM/movies.json",
+                mdbOther,
+                "https://app.trakt.tv/discover/recommended/?genres=comedy&mode=media",
+                mdb,
+                letterboxd,
+                bfi,
+                feed,
+                comedy,
+                action
+            ]
+        });
+
+        Assert.Equal([mdbVariant, letterboxd.TrimEnd('/'), bfi + "/", "https://POPULAR-MOVIES-DATA.STEVENLU.COM/movies.json",
+            mdbOther, comedy, action], CreatePlugin().Configuration.SourceUrls);
+    }
+
+    [Fact]
+    public void Saving_settings_deduplicates_Jellyfin_queries_and_tag_URLs_for_new_arr_servers()
+    {
+        const string query = "jellyfin/genres=Mystery&years=2025&list_name=First";
+        const string arrUrl = "https://RADARR.example.com:443/movie-night";
+        var plugin = CreatePlugin();
+        plugin.UpdateConfiguration(new PluginConfiguration
+        {
+            ArrServers = [new() { BaseUrl = "https://radarr.example.com", ApiKey = "configured-key" }],
+            SourceUrls =
+            [
+                query,
+                arrUrl,
+                "jellyfin/years=2025&genres=Mystery&list_name=Second",
+                "https://radarr.example.com/movie-night",
+                "https://radarr.example.com/other-tag"
+            ]
+        });
+
+        Assert.Equal([query, arrUrl, "https://radarr.example.com/other-tag"], CreatePlugin().Configuration.SourceUrls);
+    }
+
+    [Fact]
     public async Task Sync_logs_unsupported_URLs_without_userinfo_query_or_fragment()
     {
         var plugin = CreatePlugin();
@@ -226,9 +313,13 @@ public sealed class PluginConfigurationTests : IDisposable
         Assert.All(logger.Warnings, warning => Assert.DoesNotContain("private-", warning, StringComparison.Ordinal));
     }
 
-    public void Dispose() => _data.Delete(recursive: true);
+    public void Dispose()
+    {
+        _services.Dispose();
+        _data.Delete(recursive: true);
+    }
 
-    private Plugin CreatePlugin() => new(new PluginTestServices.TestApplicationPaths(_data.FullName), new ConfigurationXmlSerializer());
+    private Plugin CreatePlugin() => ActivatorUtilities.CreateInstance<Plugin>(_services, new ConfigurationXmlSerializer());
 
     private sealed class ConfigurationXmlSerializer : IXmlSerializer
     {

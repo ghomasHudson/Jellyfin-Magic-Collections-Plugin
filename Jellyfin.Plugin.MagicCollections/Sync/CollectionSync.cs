@@ -51,13 +51,11 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
             var libraryMatchCount = result.MatchedIds.Count;
             // The same URL can point to another *arr service in a later run without reusing the old collection.
             var existing = library.FindByTags(result.SourceTag, ManagedCollectionTag, result.ArrServiceTag);
-            if (existing is null && result.PreviousTag is { } previousTag &&
-                library.FindByTags(previousTag, ManagedCollectionTag) is { } previous)
+            // Only migrate after successfully reading the entire list.
+            if (existing is null && FindPreviousCollection(result) is { } previous)
             {
-                // Changing the source's access mode must not create a second collection.
-                // Only migrate after successfully reading the entire list.
-                await library.ReplaceTagAsync(previous.Id, previousTag, result.SourceTag, cancellationToken).ConfigureAwait(false);
-                existing = previous;
+                await library.ReplaceTagAsync(previous.Collection.Id, previous.UrlTag, result.SourceTag, cancellationToken).ConfigureAwait(false);
+                existing = previous.Collection;
             }
 
             if (existing is null && libraryMatchCount == 0)
@@ -178,7 +176,29 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
                 : null;
             return new(sourceTag, handlerTag, logLabel, CollectionName(list, source), list.Description,
                 list.FaviconUrls, list.ImageUrl, list.ProviderItems.Count + list.MoviesByTitleYear.Count, matches,
-                previousTag, list.ArrServiceTag);
+                previousTag, list.ArrServiceTag, handler is MdblistHandler ? source.AbsoluteUri : null);
+        }
+
+        (TaggedCollection Collection, string UrlTag)? FindPreviousCollection(MatchedSource result)
+        {
+            if (result.PreviousTag is { } previousTag)
+            {
+                // An access-mode change must not create a second collection.
+                return library.FindByTags(previousTag, ManagedCollectionTag) is { } previousTrakt
+                    ? (previousTrakt, previousTag) : null;
+            }
+
+            if (result.ConfiguredMdblistUrl is not { } configuredTag)
+            {
+                return null;
+            }
+
+            // Old MDBList collections used the configured URL tag. Prefer that exact tag when possible.
+            return configuredTag != result.SourceTag && library.FindByTags(configuredTag, ManagedCollectionTag) is { } exact
+                ? (exact, configuredTag)
+                : library.FindByMatchingUrlTag(ManagedCollectionTag, tag =>
+                    Uri.TryCreate(tag, UriKind.Absolute, out var uri) &&
+                    MdblistHandler.CanonicalUrl(uri)?.AbsoluteUri == result.SourceTag);
         }
 
         bool BeginSource((string Key, bool IsArr) deduplicationKey, string? logLabel)
@@ -212,7 +232,8 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
 
     private sealed record MatchedSource(string SourceTag, string HandlerTag, string? LogLabel, string Name,
         string? Description, IReadOnlyList<Uri> FaviconUrls, Uri? ImageUrl, int MatchableEntryCount,
-        IReadOnlyCollection<Guid> MatchedIds, string? PreviousTag = null, string? ArrServiceTag = null);
+        IReadOnlyCollection<Guid> MatchedIds, string? PreviousTag = null, string? ArrServiceTag = null,
+        string? ConfiguredMdblistUrl = null);
 
     private readonly record struct MatchKey(SourceMediaType Type, string Provider, string ProviderId);
 

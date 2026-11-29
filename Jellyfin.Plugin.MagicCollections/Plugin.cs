@@ -16,14 +16,19 @@ namespace Jellyfin.Plugin.MagicCollections;
 /// </summary>
 public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 {
+    private readonly IEnumerable<ISourceListHandler> _sourceListHandlers;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="Plugin"/> class.
     /// </summary>
     /// <param name="applicationPaths">Instance of the <see cref="IApplicationPaths"/> interface.</param>
     /// <param name="xmlSerializer">Instance of the <see cref="IXmlSerializer"/> interface.</param>
-    public Plugin(IApplicationPaths applicationPaths, IXmlSerializer xmlSerializer)
+    /// <param name="sourceListHandlers">The registered source list handlers.</param>
+    public Plugin(IApplicationPaths applicationPaths, IXmlSerializer xmlSerializer,
+        IEnumerable<ISourceListHandler> sourceListHandlers)
         : base(applicationPaths, xmlSerializer)
     {
+        _sourceListHandlers = sourceListHandlers;
         Instance = this;
     }
 
@@ -43,7 +48,30 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         if (configuration is PluginConfiguration settings)
         {
             ArrServerValidation.EnsureValid(settings);
-            settings.SourceUrls = (settings.SourceUrls ?? []).Select(TraktHandler.CanonicalizeConfiguredUrl).ToArray();
+            var handlers = _sourceListHandlers.Select(handler =>
+                handler is ArrHandler arr ? arr.Snapshot(settings) : handler).ToArray();
+            var seen = new HashSet<(string Key, bool IsArr)>();
+            var urls = new List<string>();
+            foreach (var url in settings.SourceUrls ?? [])
+            {
+                if (JellyfinQuery.ParseSource(url) is { Query: { } query })
+                {
+                    if (seen.Add((query.CanonicalSource, false)))
+                    {
+                        urls.Add(url);
+                    }
+                    continue;
+                }
+
+                var match = SourceListHandlerLookup.Find(handlers, url);
+                var canonicalUrl = match is { } resolved ? resolved.Handler.GetCanonicalUrl(resolved.Source).AbsoluteUri : url;
+                if (seen.Add((canonicalUrl, match?.Handler is ArrHandler)))
+                {
+                    // Preserve the first spelling except for Trakt, which strips pasted credentials on save.
+                    urls.Add(match?.Handler is TraktHandler ? canonicalUrl : url);
+                }
+            }
+            settings.SourceUrls = urls.ToArray();
         }
 
         base.UpdateConfiguration(configuration);

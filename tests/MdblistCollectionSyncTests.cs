@@ -101,6 +101,81 @@ public sealed class MdblistCollectionSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Syncs_equivalent_MDBList_URLs_as_one_source_list()
+    {
+        const string variant = "http://www.mdblist.com/lists/garycrawfordgc/top-movies/?sort=rank#items";
+        RecordSourceList(TopMoviesUrl, Fixture("top-movies.html"), Fixture("top-movies.json"));
+        var tenet = Guid.NewGuid();
+        _library.Media.Add(new(tenet, new(SourceMediaType.Movie, new Dictionary<string, string> { ["Tmdb"] = "577922" })));
+
+        await _sync.RunAsync([variant, TopMoviesUrl], url => Assert.Fail($"Unexpected unsupported URL: {url}"), CancellationToken.None);
+
+        var collection = Assert.Single(_library.ManagedCollections);
+        Assert.Contains(TopMoviesUrl, collection.Tags);
+        Assert.Equal([tenet], collection.Members);
+        Assert.Equal([TopMoviesUrl, TopMoviesUrl + "/json"], _responses.Requests);
+    }
+
+    [Fact]
+    public async Task Reuses_a_managed_collection_when_its_MDBList_URL_changes_to_canonical_form()
+    {
+        const string legacyUrl = "http://www.mdblist.com/lists/garycrawfordgc/top-movies/?sort=rank#items";
+        var existingId = await _library.CreateAsync("My top movies", "Magic Collection", legacyUrl);
+        var tenet = Guid.NewGuid();
+        _library.Media.Add(new(tenet, new(SourceMediaType.Movie, new Dictionary<string, string> { ["Tmdb"] = "577922" })));
+        RecordSourceList(TopMoviesUrl, Fixture("top-movies.html"), Fixture("top-movies.json"));
+
+        await SyncSourceListAsync(TopMoviesUrl);
+
+        var collection = Assert.Single(_library.ManagedCollections);
+        Assert.Equal(existingId, collection.Id);
+        Assert.Equal("My top movies", collection.Name);
+        Assert.Contains(TopMoviesUrl, collection.Tags);
+        Assert.DoesNotContain(legacyUrl, collection.Tags);
+        Assert.Equal([tenet], collection.Members);
+    }
+
+    [Fact]
+    public async Task Prefers_the_managed_collection_with_the_canonical_MDBList_URL_without_deleting_duplicates()
+    {
+        var oldId = await _library.CreateAsync("My top movies", "Magic Collection", TopMoviesUrl + "/", "MDBList");
+        var canonicalId = await _library.CreateAsync("Top Movies", "Magic Collection", TopMoviesUrl, "MDBList");
+        var tenet = Guid.NewGuid();
+        _library.Media.Add(new(tenet, new(SourceMediaType.Movie, new Dictionary<string, string> { ["Tmdb"] = "577922" })));
+        RecordSourceList(TopMoviesUrl, Fixture("top-movies.html"), Fixture("top-movies.json"));
+
+        await SyncSourceListAsync(TopMoviesUrl + "/");
+
+        Assert.Collection(_library.ManagedCollections,
+            legacy =>
+            {
+                Assert.Equal(oldId, legacy.Id);
+                Assert.Contains(TopMoviesUrl + "/", legacy.Tags);
+                Assert.Empty(legacy.Members);
+            },
+            canonical =>
+            {
+                Assert.Equal(canonicalId, canonical.Id);
+                Assert.Equal([tenet], canonical.Members);
+            });
+    }
+
+    [Fact]
+    public async Task Syncs_one_managed_collection_when_two_have_the_same_MDBList_URL_tag()
+    {
+        await _library.CreateAsync("My top movies", "Magic Collection", TopMoviesUrl, "MDBList");
+        await _library.CreateAsync("Top Movies", "Magic Collection", TopMoviesUrl, "MDBList");
+        var tenet = Guid.NewGuid();
+        _library.Media.Add(new(tenet, new(SourceMediaType.Movie, new Dictionary<string, string> { ["Tmdb"] = "577922" })));
+        RecordSourceList(TopMoviesUrl, Fixture("top-movies.html"), Fixture("top-movies.json"));
+
+        await SyncSourceListAsync(TopMoviesUrl);
+
+        Assert.Equal(2, _library.ManagedCollections.Count);
+        Assert.Equal(tenet, Assert.Single(_library.ManagedCollections.SelectMany(c => c.Members)));
+    }
+
+    [Fact]
     public async Task Syncs_an_official_MDBList_source_list_with_whole_series_matched_by_Imdb_or_Tvdb()
     {
         const string sourceListUrl = "https://mdblist.com/lists/official/shows/popular";

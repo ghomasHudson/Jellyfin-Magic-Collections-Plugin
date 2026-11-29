@@ -7,10 +7,11 @@ namespace MagicCollections.Tests;
 
 internal static class PluginTestServices
 {
-    public static ServiceProvider BuildProvider(PluginConfiguration? configuration = null, Action<IServiceCollection>? configure = null)
+    public static ServiceProvider BuildProvider(PluginConfiguration? configuration = null,
+        Action<IServiceCollection>? configure = null, string? dataPath = null)
     {
         var services = new ServiceCollection();
-        var dataPath = Path.Combine(Path.GetTempPath(), $"magic-collections-tests-{Guid.NewGuid():N}");
+        dataPath ??= Path.Combine(Path.GetTempPath(), $"magic-collections-tests-{Guid.NewGuid():N}");
         services.AddSingleton<IApplicationPaths>(new TestApplicationPaths(dataPath));
         new ServiceRegistrator().RegisterServices(services, null!);
         // Do not query Plugin.Instance while another test is saving its own plugin settings.

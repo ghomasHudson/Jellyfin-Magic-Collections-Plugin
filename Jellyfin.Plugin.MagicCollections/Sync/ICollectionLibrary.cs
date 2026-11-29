@@ -7,7 +7,9 @@ public sealed record TaggedCollection(Guid Id, IReadOnlyCollection<Guid> MemberI
 public interface ICollectionLibrary
 {
     IEnumerable<LibraryMedia> GetMedia();
+    // Pick one collection consistently if more than one matches.
     TaggedCollection? FindByTags(string urlTag, string markerTag, string? serviceTag = null);
+    (TaggedCollection Collection, string UrlTag)? FindByMatchingUrlTag(string markerTag, Func<string, bool> matchesUrl);
     Task<Guid> CreateAsync(string name, string? overview, params string[] tags);
     Task ReplaceTagAsync(Guid id, string oldTag, string newTag, CancellationToken cancellationToken);
     Task AddMembersAsync(Guid id, IReadOnlyCollection<Guid> memberIds);

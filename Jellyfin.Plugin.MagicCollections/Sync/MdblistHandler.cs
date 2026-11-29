@@ -13,12 +13,13 @@ public sealed class MdblistHandler(HttpClient http) : ISourceListHandler
 
     public bool Supports(Uri url) => PublicListPath(url) is not null;
 
+    public Uri GetCanonicalUrl(Uri url) => CanonicalUrl(url) ?? url;
+
     public async Task<SourceList> ReadAsync(Uri url, CancellationToken cancellationToken)
     {
-        var path = PublicListPath(url) ?? throw new ArgumentException("Not a public MDBList source list URL.", nameof(url));
-        var pageUrl = new Uri(Origin, path);
+        var pageUrl = CanonicalUrl(url) ?? throw new ArgumentException("Not a public MDBList source list URL.", nameof(url));
         var html = await FetchBodyAsync(pageUrl, url, cancellationToken).ConfigureAwait(false);
-        var json = await FetchBodyAsync(new Uri(Origin, path + "/json"), url, cancellationToken).ConfigureAwait(false);
+        var json = await FetchBodyAsync(new Uri(pageUrl.AbsoluteUri + "/json"), url, cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -98,6 +99,9 @@ public sealed class MdblistHandler(HttpClient http) : ISourceListHandler
         }
         return items;
     }
+
+    internal static Uri? CanonicalUrl(Uri url) =>
+        PublicListPath(url) is { } path ? new Uri(Origin, path) : null;
 
     private static string? PublicListPath(Uri url)
     {

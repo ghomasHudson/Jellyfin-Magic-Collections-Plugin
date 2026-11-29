@@ -17,9 +17,21 @@ internal sealed class ControlledLibrary : ICollectionLibrary
 
     public IEnumerable<LibraryMedia> GetMedia() => Media;
     public TaggedCollection? FindByTags(string urlTag, string markerTag, string? serviceTag = null) =>
-        ManagedCollections.SingleOrDefault(c => c.Tags.Contains(urlTag) && c.Tags.Contains(markerTag) &&
-            (serviceTag is null || c.Tags.Contains(serviceTag))) is { } c
+        ManagedCollections.Where(c => c.Tags.Contains(urlTag) && c.Tags.Contains(markerTag) &&
+            (serviceTag is null || c.Tags.Contains(serviceTag))).MinBy(c => c.Id) is { } c
             ? new(c.Id, c.Members.ToArray()) : null;
+
+    public (TaggedCollection Collection, string UrlTag)? FindByMatchingUrlTag(string markerTag, Func<string, bool> matchesUrl)
+    {
+        foreach (var collection in ManagedCollections.Where(c => c.Tags.Contains(markerTag)).OrderBy(c => c.Id))
+        {
+            if (collection.Tags.FirstOrDefault(matchesUrl) is { } tag)
+            {
+                return (new(collection.Id, collection.Members.ToArray()), tag);
+            }
+        }
+        return null;
+    }
 
     public Task<Guid> CreateAsync(string name, params string[] tags) =>
         ((ICollectionLibrary)this).CreateAsync(name, null, tags);

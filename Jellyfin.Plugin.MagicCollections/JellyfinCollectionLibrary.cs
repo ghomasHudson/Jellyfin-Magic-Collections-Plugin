@@ -36,17 +36,34 @@ internal sealed class JellyfinCollectionLibrary(
 
     public TaggedCollection? FindByTags(string urlTag, string markerTag, string? serviceTag = null)
     {
-        var candidates = library.GetItemList(new InternalItemsQuery
+        var collection = FindTaggedCollections(urlTag)
+            .Where(c => c.Tags.Contains(markerTag, StringComparer.Ordinal) &&
+                (serviceTag is null || c.Tags.Contains(serviceTag, StringComparer.Ordinal))).MinBy(c => c.Id);
+        return collection is null ? null : Snapshot(collection);
+    }
+
+    public (TaggedCollection Collection, string UrlTag)? FindByMatchingUrlTag(string markerTag, Func<string, bool> matchesUrl)
+    {
+        foreach (var collection in FindTaggedCollections(markerTag).OrderBy(c => c.Id))
+        {
+            if (collection.Tags.FirstOrDefault(matchesUrl) is { } tag)
+            {
+                return (Snapshot(collection), tag);
+            }
+        }
+        return null;
+    }
+
+    private IEnumerable<BoxSet> FindTaggedCollections(string tag) =>
+        library.GetItemList(new InternalItemsQuery
         {
             IncludeItemTypes = [BaseItemKind.BoxSet],
             GroupByPresentationUniqueKey = false,
-            Tags = [urlTag]
-        });
-        var collection = candidates.OfType<BoxSet>().SingleOrDefault(c =>
-            c.Tags.Contains(urlTag, StringComparer.Ordinal) && c.Tags.Contains(markerTag, StringComparer.Ordinal) &&
-            (serviceTag is null || c.Tags.Contains(serviceTag, StringComparer.Ordinal)));
-        return collection is null ? null : new(collection.Id, collection.GetLinkedChildren().Select(item => item.Id).ToArray());
-    }
+            Tags = [tag]
+        }).OfType<BoxSet>().Where(c => c.Tags.Contains(tag, StringComparer.Ordinal));
+
+    private static TaggedCollection Snapshot(BoxSet collection) =>
+        new(collection.Id, collection.GetLinkedChildren().Select(item => item.Id).ToArray());
 
     public async Task<Guid> CreateAsync(string name, string? overview, params string[] tags)
     {
