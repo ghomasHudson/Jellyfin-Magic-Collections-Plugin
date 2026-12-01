@@ -8,12 +8,10 @@
 
 Automatically create and update Jellyfin collections from lists on sites like Letterboxd and Trakt.
 
-New to Magic Collections? [Start with the wiki walkthrough](https://github.com/ghomasHudson/Jellyfin-Magic-Collections-Plugin/wiki/Getting-Started).
-
 ## Install
 
 1. Open your Jellyfin server in a browser and sign in with your admin account.
-2. Go to **Dashboard → Plugins → Manage Repositories**. If you see a **Repositories** tab instead, open it.
+2. Go to **Dashboard → Plugins → Manage Repositories**.
 3. Select **New Repository**. For **Repository Name**, enter `Magic Collections`. For **Repository URL**, paste:
 
    ```text
