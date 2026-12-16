@@ -7,6 +7,7 @@ namespace MagicCollections.Tests;
 public sealed class MdblistCollectionSyncTests : IDisposable
 {
     private const string TopMoviesUrl = "https://mdblist.com/lists/garycrawfordgc/top-movies";
+    private const string LaterSourceListUrl = "https://mdblist.com/lists/example/later";
     private readonly ControlledLibrary _library = new();
     private readonly RecordedHttpResponses _responses = new();
     private readonly HttpClient _http;
@@ -19,54 +20,51 @@ public sealed class MdblistCollectionSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task Keeps_the_failed_collection_and_syncs_later_source_lists_before_reporting_a_timeout()
+    public async Task Timeout_preserves_the_managed_collection_and_allows_later_source_lists_to_sync()
     {
-        const string later = "https://mdblist.com/lists/example/later";
         const string movies = """[{"mediatype":"movie","id":42}]""";
         var movie = Guid.NewGuid();
         _library.Media.Add(new(movie, new(SourceMediaType.Movie, new Dictionary<string, string> { ["Tmdb"] = "42" })));
         RecordSourceList(TopMoviesUrl, "", movies);
         await SyncSourceListAsync(TopMoviesUrl);
         _responses.Record(TopMoviesUrl, () => throw new TaskCanceledException());
-        RecordSourceList(later, "", movies);
+        RecordSourceList(LaterSourceListUrl, "", movies);
 
         var failure = await Assert.ThrowsAsync<SourceListReadException>(() =>
-            _sync.RunAsync([TopMoviesUrl, later], Assert.Fail, CancellationToken.None));
+            _sync.RunAsync([TopMoviesUrl, LaterSourceListUrl], Assert.Fail, CancellationToken.None));
 
         Assert.Contains(TopMoviesUrl, failure.Message);
         Assert.Equal([movie], Assert.Single(_library.ManagedCollections, c => c.Tags.Contains(TopMoviesUrl)).Members);
-        Assert.Equal([movie], Assert.Single(_library.ManagedCollections, c => c.Tags.Contains(later)).Members);
+        Assert.Equal([movie], Assert.Single(_library.ManagedCollections, c => c.Tags.Contains(LaterSourceListUrl)).Members);
     }
 
     [Fact]
     public async Task Reports_all_failed_source_lists_in_configuration_order()
     {
-        const string later = "https://mdblist.com/lists/example/later";
         _responses.Record(TopMoviesUrl, () => new(HttpStatusCode.NotFound));
-        _responses.Record(later, () => new(HttpStatusCode.ServiceUnavailable));
+        _responses.Record(LaterSourceListUrl, () => new(HttpStatusCode.ServiceUnavailable));
 
         var failure = await Assert.ThrowsAsync<AggregateException>(() =>
-            _sync.RunAsync([TopMoviesUrl, later], Assert.Fail, CancellationToken.None));
+            _sync.RunAsync([TopMoviesUrl, LaterSourceListUrl], Assert.Fail, CancellationToken.None));
 
         Assert.Collection(failure.InnerExceptions,
             first => Assert.Contains(TopMoviesUrl, first.Message),
-            second => Assert.Contains(later, second.Message));
+            second => Assert.Contains(LaterSourceListUrl, second.Message));
     }
 
     [Fact]
     public async Task Cancellation_during_the_last_read_takes_precedence_over_source_list_failures()
     {
         using var cancellation = new CancellationTokenSource();
-        const string later = "https://mdblist.com/lists/example/later";
         _responses.Record(TopMoviesUrl, () => new(HttpStatusCode.NotFound));
-        _responses.Record(later, () =>
+        _responses.Record(LaterSourceListUrl, () =>
         {
             cancellation.Cancel();
             throw new IOException("Connection closed.");
         });
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            _sync.RunAsync([TopMoviesUrl, later], Assert.Fail, cancellation.Token));
+            _sync.RunAsync([TopMoviesUrl, LaterSourceListUrl], Assert.Fail, cancellation.Token));
     }
 
     [Fact]
