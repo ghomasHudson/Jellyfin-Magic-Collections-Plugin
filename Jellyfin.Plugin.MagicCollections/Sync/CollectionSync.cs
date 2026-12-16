@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using Jellyfin.Plugin.MagicCollections.Configuration;
@@ -36,6 +37,7 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
                     item.MovieTitleYear is { IsComplete: true })
                 .ToLookup(item => item.MovieTitleYear!.Value.MatchKey(), item => item.Id));
         var syncedSources = new HashSet<(string Key, bool IsArr)>();
+        var readFailures = new List<SourceListReadException>();
 
         foreach (var url in urls)
         {
@@ -43,11 +45,11 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
             var result = _jellyfin is { } jellyfin && JellyfinQuery.ParseSource(url) is { } local
                 ? ReadLocal(jellyfin, local.Query, local.Error)
                 : await ReadExternalAsync(url).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (result is null)
             {
                 continue;
             }
-            cancellationToken.ThrowIfCancellationRequested();
             var libraryMatchCount = result.MatchedIds.Count;
             // The same URL can point to another *arr service in a later run without reusing the old collection.
             var existing = library.FindByTags(result.SourceTag, ManagedCollectionTag, result.ArrServiceTag);
@@ -90,6 +92,15 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
                 result.LogLabel, libraryMatchCount, result.MatchableEntryCount, additions.Length, removals.Length, existing is null);
 
             await library.EnsurePosterAsync(id, result.FaviconUrls, result.ImageUrl, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (readFailures.Count == 1)
+        {
+            ExceptionDispatchInfo.Throw(readFailures[0]);
+        }
+        if (readFailures.Count > 1)
+        {
+            throw new AggregateException($"Could not read {readFailures.Count} source lists.", readFailures);
         }
 
         MatchedSource? ReadLocal(JellyfinQueryHandler jellyfin, JellyfinQuery? query, string? error)
@@ -154,6 +165,11 @@ public sealed class CollectionSync(IEnumerable<ISourceListHandler> handlers, ICo
             catch (SourceListReadException ex) when (ex.IsPrivateTraktFailure && reportPrivateFailure is not null)
             {
                 reportPrivateFailure($"{opaqueTag}: {ex.Reason}");
+                return null;
+            }
+            catch (SourceListReadException ex)
+            {
+                readFailures.Add(ex);
                 return null;
             }
 

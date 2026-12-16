@@ -19,6 +19,57 @@ public sealed class MdblistCollectionSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Keeps_the_failed_collection_and_syncs_later_source_lists_before_reporting_a_timeout()
+    {
+        const string later = "https://mdblist.com/lists/example/later";
+        const string movies = """[{"mediatype":"movie","id":42}]""";
+        var movie = Guid.NewGuid();
+        _library.Media.Add(new(movie, new(SourceMediaType.Movie, new Dictionary<string, string> { ["Tmdb"] = "42" })));
+        RecordSourceList(TopMoviesUrl, "", movies);
+        await SyncSourceListAsync(TopMoviesUrl);
+        _responses.Record(TopMoviesUrl, () => throw new TaskCanceledException());
+        RecordSourceList(later, "", movies);
+
+        var failure = await Assert.ThrowsAsync<SourceListReadException>(() =>
+            _sync.RunAsync([TopMoviesUrl, later], Assert.Fail, CancellationToken.None));
+
+        Assert.Contains(TopMoviesUrl, failure.Message);
+        Assert.Equal([movie], Assert.Single(_library.ManagedCollections, c => c.Tags.Contains(TopMoviesUrl)).Members);
+        Assert.Equal([movie], Assert.Single(_library.ManagedCollections, c => c.Tags.Contains(later)).Members);
+    }
+
+    [Fact]
+    public async Task Reports_all_failed_source_lists_in_configuration_order()
+    {
+        const string later = "https://mdblist.com/lists/example/later";
+        _responses.Record(TopMoviesUrl, () => new(HttpStatusCode.NotFound));
+        _responses.Record(later, () => new(HttpStatusCode.ServiceUnavailable));
+
+        var failure = await Assert.ThrowsAsync<AggregateException>(() =>
+            _sync.RunAsync([TopMoviesUrl, later], Assert.Fail, CancellationToken.None));
+
+        Assert.Collection(failure.InnerExceptions,
+            first => Assert.Contains(TopMoviesUrl, first.Message),
+            second => Assert.Contains(later, second.Message));
+    }
+
+    [Fact]
+    public async Task Cancellation_during_the_last_read_takes_precedence_over_source_list_failures()
+    {
+        using var cancellation = new CancellationTokenSource();
+        const string later = "https://mdblist.com/lists/example/later";
+        _responses.Record(TopMoviesUrl, () => new(HttpStatusCode.NotFound));
+        _responses.Record(later, () =>
+        {
+            cancellation.Cancel();
+            throw new IOException("Connection closed.");
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            _sync.RunAsync([TopMoviesUrl, later], Assert.Fail, cancellation.Token));
+    }
+
+    [Fact]
     public async Task Passes_MDBList_favicons_but_not_its_branded_list_image_to_the_poster()
     {
         const string source = "http://www.mdblist.com/lists/garycrawfordgc/top-movies/";
