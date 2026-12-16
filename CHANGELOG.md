@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.1.0 (2026-12-16)
+
+### Fix
+
+- **sync**: continue syncing after source list read failures
+- deduplicate source list URLs
+
 ## v0.8.0.0 (2026-11-28)
 
 ### Feat
