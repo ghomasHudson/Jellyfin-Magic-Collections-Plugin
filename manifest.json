@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/ghomasHudson/Jellyfin-Magic-Collections-Plugin/main/logo.png",
     "versions": [
       {
+        "version": "0.8.1.0",
+        "targetAbi": "10.11.5.0",
+        "sourceUrl": "https://github.com/ghomasHudson/Jellyfin-Magic-Collections-Plugin/releases/download/v0.8.1.0/magic-collections-0.8.1.0.zip",
+        "checksum": "a13a6c0e36889354d32887f7f03def17",
+        "timestamp": "2026-12-16T18:42:57Z",
+        "changelog": "## v0.8.1.0 (2026-12-16)\n\n### Fix\n\n- **sync**: continue syncing after source list read failures\n- deduplicate source list URLs\n\n[Release notes on GitHub](https://github.com/ghomasHudson/Jellyfin-Magic-Collections-Plugin/releases/tag/v0.8.1.0)"
+      },
+      {
         "version": "0.8.0.0",
         "targetAbi": "10.11.5.0",
         "sourceUrl": "https://github.com/ghomasHudson/Jellyfin-Magic-Collections-Plugin/releases/download/v0.8.0.0/magic-collections-0.8.0.0.zip",
